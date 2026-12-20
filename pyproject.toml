@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localgpu-q-station"
+version = "0.1.0"
+description = "Local job queue for one GPU: VRAM + utilization packing, priority preemption, crash recovery."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nathan" }]
+requires-python = ">=3.9"
+dependencies = [
+    "psutil>=5.9",
+    "nvidia-ml-py>=12.535",
+]
+keywords = ["gpu", "queue", "scheduler", "cuda", "rocm", "pytorch", "preemption"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/nathanpi8/LocalGPU-Q-Station"
+Issues = "https://github.com/nathanpi8/LocalGPU-Q-Station/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+gpuq = "gpuq.cli:main"
+gpuq-daemon = "gpuq.daemon:main"
+
+[tool.setuptools]
+packages = ["gpuq"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

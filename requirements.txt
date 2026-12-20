@@ -1,0 +1,3 @@
+psutil>=5.9
+nvidia-ml-py>=12.535   # NVIDIA GPUs. AMD: use the amdsmi package that matches your ROCm version.
+# torch is needed only inside your job scripts, not by the queue itself.
