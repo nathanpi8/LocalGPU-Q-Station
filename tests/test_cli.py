@@ -31,6 +31,24 @@ def test_no_vram_means_whole_gpu_then_learns_from_history(home):
     assert job(second)["est_vram_mb"] == 1152  # ceil(1000 * 1.15 / 64) * 64
 
 
+def test_non_py_command_is_stored_as_absolute_path(home, tmp_path):
+    from pathlib import Path
+    script = tmp_path / "scripts" / "run.sh"
+    script.parent.mkdir()
+    script.write_text("exit 0\n")
+    for name in ("scripts/run.sh", "./scripts/run.sh"):
+        jid = submit(name, "--vram", "100", cwd=tmp_path)
+        assert json.loads(job(jid)["cmd"])[0] == str(script.resolve())
+
+    bare = Path(PY).name  # some interpreter on PATH, or the note path if there is none
+    if shutil.which(bare):
+        jid = submit(bare, "--vram", "100", "--", "-c", "pass")
+        assert Path(json.loads(job(jid)["cmd"])[0]).is_absolute()
+
+    jid = submit("no-such-command-xyz", "--vram", "100")
+    assert json.loads(job(jid)["cmd"])[0] == "no-such-command-xyz"  # left to the daemon
+
+
 def test_cancel_and_requeue_pending(home):
     jid = submit("dummy.py", "--vram", "100", "--", "1", "0")
     assert cli.main(["cancel", str(jid)]) == 0

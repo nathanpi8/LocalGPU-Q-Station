@@ -50,7 +50,7 @@ gpuq logs 1 -f
 
 Stop the daemon with **Ctrl+C**. Preemptible jobs save a checkpoint and go back to the queue. Other jobs finish first. Press **Ctrl+C again** to kill everything that is still running and put it back in the queue.
 
-For an overnight sweep, use `gpuq-daemon --exit-when-empty`. The daemon exits when the queue is empty. While jobs run, it also keeps the computer from going to sleep.
+For an overnight sweep, submit the jobs first, then start `gpuq-daemon --exit-when-empty`. The daemon exits when the queue is empty, so on an empty queue it exits at once. While jobs run, it also keeps the computer from going to sleep.
 
 ---
 
@@ -207,7 +207,7 @@ gpuq SCRIPT [options] [-- script args...]
 | `--vram MB` | past peak × 1.15, else whole GPU | VRAM budget. Include ~400 MB for the CUDA context |
 | `--priority N` | 1 | Higher runs first. 5 or more can preempt |
 | `--preemptible` | off | The job can save a checkpoint and pause (needs the worker hook) |
-| `--max-retries N` | 3 | Restarts after a crash |
+| `--max-retries N` | 3 | Restarts after a crash. 0 = fail on the first crash |
 | `--name TEXT` | none | Label in `status` |
 | `--python EXE` | the Python running `gpuq` | Interpreter for `.py` scripts |
 | `--snapshot` | off | Copy the code now and run the copy (see below) |
@@ -216,6 +216,13 @@ gpuq SCRIPT [options] [-- script args...]
 | `--cwd DIR` | current folder | Working folder of the job |
 
 Options before `--` go to `gpuq`. Everything after `--` goes to your script. Options that `gpuq` does not know also go to the script.
+
+**Commands that are not `.py` scripts** (a shell script, a binary) are stored as an absolute path at submit time. A bare name such as `bash` is looked up on your PATH now, and a relative path such as `scripts/run.sh` is taken from `--cwd`. The job then runs the same program as your shell would, whatever the daemon's folder and PATH are. For a shell script, give the interpreter and put the script after `--`:
+
+```bash
+gpuq "C:\Program Files\Git\bin\bash.exe" --cwd C:\work\proj -- scripts/run_all.sh   # Windows, Git Bash
+gpuq bash --cwd ~/proj -- scripts/run_all.sh                                          # Linux
+```
 
 ```bash
 gpuq status            # active jobs + last 10 finished, GPU free VRAM and utilization
@@ -342,6 +349,7 @@ if os.path.exists(CKPT_FILE):
 
 - **A GPU that drives your monitor (consumer cards, WDDM mode).** The desktop and apps share VRAM with your jobs, so the default buffer is 1024 MB. When VRAM is full, the NVIDIA driver can move memory to system RAM ("Sysmem Fallback"). You then get no out-of-memory error, only a very slow job. To get a clean OOM instead, set **NVIDIA Control Panel → Manage 3D settings → CUDA - Sysmem Fallback Policy → Prefer No Sysmem Fallback** (driver 536.40 or later). The queue then re-queues the job with a bigger budget.
 - **Per-process VRAM is not available in WDDM mode.** Peak VRAM comes only from jobs that use `gpuq.worker.Job()`.
+- **`bash` in PowerShell or cmd is WSL.** `C:\Windows\System32\bash.exe` comes before Git Bash. `gpuq` prints a note when `bash` resolves there. For Git Bash, give its full path: `"C:\Program Files\Git\bin\bash.exe"`.
 - **Closing the daemon terminal kills running jobs**, because they share its console. On the next start they resume from their checkpoints. Use `--detach-jobs` to keep them alive.
 - **CTRL_BREAK reaches only processes on the daemon's console.** That is why the daemon also writes the `PREEMPT` file. Jobs re-attached after a restart, `--detach-jobs` jobs, and a daemon without a console use only the file.
 - **DataLoader workers share the job's process group** and also get CTRL_BREAK. Without a handler they die before the main process can save. Use `worker_init_fn=dataloader_worker_init` and `persistent_workers=True` in preemptible jobs.

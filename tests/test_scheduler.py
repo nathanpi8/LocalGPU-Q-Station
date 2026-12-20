@@ -68,8 +68,18 @@ def test_crash_retry_with_backoff(home, runners):
     assert job(j)["not_before"] > time.time() - 0.5
     r.join()
     row = job(j)
-    assert row["status"] == "FAILED" and row["retries"] == 3
+    assert row["status"] == "FAILED" and row["retries"] == 2  # retries granted, never above max
+    assert "all 2 retries used" in row["last_error"]
     assert time.time() - t0 >= 5  # waited 1 s, then 4 s
+
+
+def test_no_retries_fails_at_once(home, runners):
+    j = submit("dummy.py", "--vram", "100", "--max-retries", "0", "--", "0.1", "1")
+    r = runners("--exit-when-empty").start()
+    r.join()
+    row = job(j)
+    assert row["status"] == "FAILED" and row["retries"] == 0 and row["exit_code"] == 1
+    assert "retries off" in row["last_error"]
 
 
 def test_oom_requeues_with_bigger_budget(home, runners):

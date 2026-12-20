@@ -56,6 +56,10 @@ _INJECT_PYTHONPATH = not any(p in ("site-packages", "dist-packages") for p in _P
 log = logging.getLogger("gpuq")
 
 
+def _no_retry_reason(max_retries: int) -> str:
+    return "retries off (--max-retries 0)" if max_retries <= 0 else f"all {max_retries} retries used"
+
+
 # ================================================================ process handles ===
 class _WinProcHandle:
     """Keeps a Windows process handle open so we can read the exit code of a
@@ -226,18 +230,19 @@ class Daemon:
             if proc is not None:
                 self._reattach(row, proc)
                 continue
-            retries = row["retries"] + 1
-            if retries <= row["max_retries"]:
+            if row["retries"] < row["max_retries"]:
+                retries = row["retries"] + 1
                 # No backoff: the machine rebooted or crashed, the job did nothing wrong.
                 self.conn.execute(
                     "UPDATE jobs SET status='PENDING', pid=NULL, retries=?, not_before=NULL, last_error=? WHERE id=?",
                     (retries, f"process lost (crash/reboot/terminal closed); retry {retries}/{row['max_retries']}", jid))
                 log.info("heal: job %d process gone -> PENDING (retry %d/%d)", jid, retries, row["max_retries"])
             else:
+                why = _no_retry_reason(row["max_retries"])
                 self.conn.execute(
-                    "UPDATE jobs SET status='FAILED', pid=NULL, retries=?, finished_at=?, last_error=? WHERE id=?",
-                    (retries, time.time(), "process lost; max retries reached", jid))
-                log.info("heal: job %d process gone -> FAILED (max retries)", jid)
+                    "UPDATE jobs SET status='FAILED', pid=NULL, finished_at=?, last_error=? WHERE id=?",
+                    (time.time(), f"process lost; {why}", jid))
+                log.info("heal: job %d process gone -> FAILED (%s)", jid, why)
 
     def _reattach(self, row, proc: psutil.Process) -> None:
         jid = row["id"]
@@ -425,15 +430,15 @@ class Daemon:
             err = (f"out of memory at {r.budget_mb} MB; re-queued with "
                    f"{str(est) + ' MB' if est is not None else 'the whole GPU'}")
         else:
-            retries += 1
             what = f"exit code {code}" if code is not None else "exit code unknown (re-attached process)"
-            if retries <= row["max_retries"]:
+            if retries < row["max_retries"]:
+                retries += 1  # `retries` counts retries granted, so it never exceeds max_retries
                 status = db.PENDING
                 delay = self.args.retry_backoff * (4 ** (retries - 1)) if self.args.retry_backoff > 0 else 0
                 not_before = now + delay if delay else None
                 err = f"{what}; retry {retries}/{row['max_retries']}" + (f" in {delay:.0f}s" if delay else "")
             else:
-                status, err = db.FAILED, f"{what}; max retries reached"
+                status, err = db.FAILED, f"{what}; {_no_retry_reason(row['max_retries'])}"
 
         final = status in db.FINAL
         self.conn.execute(

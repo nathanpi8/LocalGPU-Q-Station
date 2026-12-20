@@ -112,6 +112,30 @@ def make_snapshot(script: Path, cwd: Path, dest: Path, git: Optional[dict]) -> P
 
 
 # ---------------------------------------------------------------- submit ----------
+def resolve_command(name: str, cwd: Path) -> tuple[str, str]:
+    """Absolute path of a non-.py command, plus a note for the user ('' if none).
+
+    The daemon starts jobs later, from its own folder and environment. On Windows,
+    a bare name is resolved there with the CreateProcess search order (System32
+    before PATH), and a relative path from the daemon's folder, not the job's.
+    Resolving now, in the submitter's shell, runs what the user would run.
+    """
+    p = Path(name)
+    if p.is_absolute():
+        return name, ("" if p.exists() else f"{name} does not exist (yet)")
+    if "/" in name or os.sep in name:  # relative path such as ./run.sh or scripts/run.sh: from --cwd
+        full = (cwd / p).resolve()
+        return (str(full), "") if full.exists() else (name, f"{name} not found in {cwd}")
+    found = shutil.which(name)
+    if not found:
+        return name, f"{name} not found on PATH; the daemon will look for it when the job starts"
+    note = ""
+    if os.name == "nt" and Path(found).stem.lower() == "bash" and "system32" in found.lower():
+        note = (f"bash resolves to {found} (WSL). For Git Bash pass its full path, e.g. "
+                f'"C:\\Program Files\\Git\\bin\\bash.exe"')
+    return found, note
+
+
 def auto_vram(conn, cmd: list[str]) -> Optional[int]:
     """Estimate from the newest finished run of the same command (peak * 1.15)."""
     rows = conn.execute(
@@ -182,7 +206,12 @@ def cmd_submit(argv: list[str]) -> int:
         p.error("--snapshot needs an existing .py script")
 
     python = args.python or sys.executable
-    cmd = [python, args.script, *script_args] if is_py else [args.script, *script_args]
+    exe_note = ""
+    if is_py:
+        cmd = [python, args.script, *script_args]
+    else:
+        exe, exe_note = resolve_command(args.script, cwd)
+        cmd = [exe, *script_args]
     conn = db.connect()
 
     vram = args.vram
@@ -232,6 +261,8 @@ def cmd_submit(argv: list[str]) -> int:
     print(f"  job dir   : {jdir}")
     if unknown:
         print(f"  note      : passed unknown options to the script: {' '.join(unknown)}")
+    if exe_note:
+        print(f"  note      : {exe_note}")
     if not db.daemon_alive(conn):
         print("  daemon    : NOT running. Start it with: gpuq-daemon   (or python gpu_daemon.py)")
     return 0
